@@ -2,7 +2,9 @@
 
 > Plug a free TradingView Pine Script v6 candlestick & structure indicator directly into **Claude Opus 5.6** for a 24/7 autonomous paper-trading desk.
 
-![CI](https://github.com/maxdeg0/tradingview-indicator-for-claude-opus-5.6/actions/workflows/ci.yml/badge.svg)
+<p align="center">
+  <img src="docs/preview.png" alt="TradingView Indicator for Claude Opus 5.6" width="100%" />
+</p>
 
 ## What It Does
 
