@@ -1,0 +1,249 @@
+//@version=6
+indicator("Claude Opus 5.6 — Candle Packet & Desk HUD", shorttitle="OPUS 5.6", overlay=true, max_boxes_count=200, max_lines_count=200, max_labels_count=200)
+
+// ============================================================================
+// Inputs
+// ============================================================================
+grpTrend   = "1. Regime & Multi-Timeframe"
+htfTf      = input.timeframe("D", "Higher Timeframe Bias", group=grpTrend)
+emaFastLen = input.int(20, "EMA Fast", minval=5, group=grpTrend)
+emaMidLen  = input.int(50, "EMA Mid", minval=10, group=grpTrend)
+emaSlowLen = input.int(200, "EMA Slow", minval=50, group=grpTrend)
+
+grpMom     = "2. Momentum, Volatility & Volume"
+rsiLen     = input.int(14, "RSI Length", minval=2, group=grpMom)
+adxLen     = input.int(14, "ADX Length", minval=2, group=grpMom)
+atrLen     = input.int(14, "ATR Length", minval=2, group=grpMom)
+volLen     = input.int(20, "Volume SMA Length", minval=5, group=grpMom)
+volMultMin = input.float(1.25, "Volume Expansion Threshold", step=0.05, group=grpMom)
+
+grpStruct  = "3. Structure & Risk Geometry"
+swingLen   = input.int(5, "Pivot Swing Length", minval=2, maxval=20, group=grpStruct)
+minScore   = input.int(70, "Min Confluence Score (0-100)", minval=50, maxval=95, group=grpStruct)
+stopAtrMul = input.float(1.2, "Stop Distance (ATR multiple)", step=0.1, group=grpStruct)
+t1R        = input.float(2.0, "Target 1 (R multiple)", step=0.25, group=grpStruct)
+t2R        = input.float(3.0, "Target 2 (R multiple)", step=0.25, group=grpStruct)
+
+grpUi      = "4. On-Chart HUD & Webhook"
+showHud    = input.bool(true, "Show Claude Opus 5.6 HUD", group=grpUi)
+showPdhPdl = input.bool(true, "Show Previous Day High / Low", group=grpUi)
+showZones  = input.bool(true, "Show Active Trade Risk/Reward Zones", group=grpUi)
+deskSecret = input.string("", "Optional Webhook Secret", group=grpUi)
+
+// ============================================================================
+// Core Indicators & Multi-Timeframe Context
+// ============================================================================
+emaFast = ta.ema(close, emaFastLen)
+emaMid  = ta.ema(close, emaMidLen)
+emaSlow = ta.ema(close, emaSlowLen)
+
+htfClose   = request.security(syminfo.tickerid, htfTf, close[1], lookahead=barmerge.lookahead_on)
+htfEmaSlow = request.security(syminfo.tickerid, htfTf, ta.ema(close, 50)[1], lookahead=barmerge.lookahead_on)
+htfBull    = htfClose > htfEmaSlow
+htfBear    = htfClose < htfEmaSlow
+
+pdh = request.security(syminfo.tickerid, "D", high[1], lookahead=barmerge.lookahead_on)
+pdl = request.security(syminfo.tickerid, "D", low[1], lookahead=barmerge.lookahead_on)
+
+rsiVal = ta.rsi(close, rsiLen)
+[diPlus, diMinus, adxVal] = ta.dmi(adxLen, adxLen)
+atrVal = ta.atr(atrLen)
+
+volSma   = ta.sma(volume, volLen)
+volRatio = volSma > 0 ? volume / volSma : 1.0
+
+// ============================================================================
+// Market Structure (BOS / CHoCH) & Candle Quality
+// ============================================================================
+ph = ta.pivothigh(high, swingLen, swingLen)
+pl = ta.pivotlow(low, swingLen, swingLen)
+
+var float lastSwingHigh = na
+var float lastSwingLow  = na
+var int   structureBias = 0 // 1 = bullish, -1 = bearish
+
+if not na(ph)
+    lastSwingHigh := ph
+if not na(pl)
+    lastSwingLow := pl
+
+bosBull   = not na(lastSwingHigh) and ta.crossover(close, lastSwingHigh)
+bosBear   = not na(lastSwingLow) and ta.crossunder(close, lastSwingLow)
+chochBull = bosBull and structureBias == -1
+chochBear = bosBear and structureBias == 1
+
+if bosBull
+    structureBias := 1
+if bosBear
+    structureBias := -1
+
+candleRange = math.max(high - low, syminfo.mintick)
+bodyRatio   = math.abs(close - open) / candleRange
+closePos    = (close - low) / candleRange
+
+bullCandle = close > open and bodyRatio >= 0.55 and closePos >= 0.70
+bearCandle = close < open and bodyRatio >= 0.55 and closePos <= 0.30
+
+candleLabel = bullCandle ? "Bullish marubozu" : bearCandle ? "Bearish marubozu" : close >= open ? "Bullish close" : "Bearish close"
+
+// ============================================================================
+// 5-Factor Confluence Engine (0-100)
+// ============================================================================
+f1Bull = emaFast > emaMid and close > emaSlow
+f2Bull = htfBull
+f3Bull = rsiVal >= 50 and rsiVal <= 72 and adxVal >= 20
+f4Bull = volRatio >= volMultMin
+f5Bull = bosBull or (structureBias == 1 and bullCandle)
+
+f1Bear = emaFast < emaMid and close < emaSlow
+f2Bear = htfBear
+f3Bear = rsiVal <= 50 and rsiVal >= 28 and adxVal >= 20
+f4Bear = volRatio >= volMultMin
+f5Bear = bosBear or (structureBias == -1 and bearCandle)
+
+bullAligned = (f1Bull ? 1 : 0) + (f2Bull ? 1 : 0) + (f3Bull ? 1 : 0) + (f4Bull ? 1 : 0) + (f5Bull ? 1 : 0)
+bearAligned = (f1Bear ? 1 : 0) + (f2Bear ? 1 : 0) + (f3Bear ? 1 : 0) + (f4Bear ? 1 : 0) + (f5Bear ? 1 : 0)
+
+longScore  = math.min(100, math.round(bullAligned * 17 + (bullCandle ? 8 : 0) + (adxVal > 28 ? 7 : 0)))
+shortScore = math.min(100, math.round(bearAligned * 17 + (bearCandle ? 8 : 0) + (adxVal > 28 ? 7 : 0)))
+
+// ============================================================================
+// Active Trade State Machine (Paper Tracking + T1 Breakeven Logic)
+// ============================================================================
+var int   activeSide  = 0 // 1 = LONG, -1 = SHORT, 0 = FLAT
+var float entryPrice  = na
+var float stopPrice   = na
+var float t1Price     = na
+var float t2Price     = na
+var float initRisk    = na
+var bool  t1Hit       = false
+var int   activeScore = 0
+var int   activeAlign = 0
+
+longSignal  = activeSide == 0 and longScore >= minScore and bullAligned >= 4 and (bosBull or bullCandle) and barstate.isconfirmed
+shortSignal = activeSide == 0 and shortScore >= minScore and bearAligned >= 4 and (bosBear or bearCandle) and barstate.isconfirmed
+
+var string alertPayload = ""
+alertPayload := ""
+
+if longSignal
+    activeSide  := 1
+    entryPrice  := close
+    initRisk    := math.max(atrVal * stopAtrMul, syminfo.mintick * 10)
+    stopPrice   := entryPrice - initRisk
+    t1Price     := entryPrice + initRisk * t1R
+    t2Price     := entryPrice + initRisk * t2R
+    t1Hit       := false
+    activeScore := int(longScore)
+    activeAlign := bullAligned
+    alertPayload := '{"secret":"' + deskSecret + '","packet_type":"LONG_SETUP","symbol":"' + syminfo.ticker + '","timeframe":"' + timeframe.period + '","timestamp":"' + str.tostring(time) + '","direction":"LONG","score":' + str.tostring(activeScore) + ',"confluence_aligned":' + str.tostring(activeAlign) + ',"confluence_total":5,"regime":"Trend up","htf_bias":"up","entry":' + str.tostring(entryPrice, "#.####") + ',"stop":' + str.tostring(stopPrice, "#.####") + ',"target_1":' + str.tostring(t1Price, "#.####") + ',"target_2":' + str.tostring(t2Price, "#.####") + ',"rsi":' + str.tostring(rsiVal, "#.##") + ',"adx":' + str.tostring(adxVal, "#.##") + ',"atr":' + str.tostring(atrVal, "#.####") + ',"volume_ratio":' + str.tostring(volRatio, "#.##") + ',"candle":"' + candleLabel + '","structure":"' + (chochBull ? "Bullish CHoCH" : "Bullish BOS") + '"}'
+    alert(alertPayload, alert.freq_once_per_bar_close)
+
+if shortSignal
+    activeSide  := -1
+    entryPrice  := close
+    initRisk    := math.max(atrVal * stopAtrMul, syminfo.mintick * 10)
+    stopPrice   := entryPrice + initRisk
+    t1Price     := entryPrice - initRisk * t1R
+    t2Price     := entryPrice - initRisk * t2R
+    t1Hit       := false
+    activeScore := int(shortScore)
+    activeAlign := bearAligned
+    alertPayload := '{"secret":"' + deskSecret + '","packet_type":"SHORT_SETUP","symbol":"' + syminfo.ticker + '","timeframe":"' + timeframe.period + '","timestamp":"' + str.tostring(time) + '","direction":"SHORT","score":' + str.tostring(activeScore) + ',"confluence_aligned":' + str.tostring(activeAlign) + ',"confluence_total":5,"regime":"Trend down","htf_bias":"down","entry":' + str.tostring(entryPrice, "#.####") + ',"stop":' + str.tostring(stopPrice, "#.####") + ',"target_1":' + str.tostring(t1Price, "#.####") + ',"target_2":' + str.tostring(t2Price, "#.####") + ',"rsi":' + str.tostring(rsiVal, "#.##") + ',"adx":' + str.tostring(adxVal, "#.##") + ',"atr":' + str.tostring(atrVal, "#.####") + ',"volume_ratio":' + str.tostring(volRatio, "#.##") + ',"candle":"' + candleLabel + '","structure":"' + (chochBear ? "Bearish CHoCH" : "Bearish BOS") + '"}'
+    alert(alertPayload, alert.freq_once_per_bar_close)
+
+// Manage active trade updates (T1 -> Breakeven, T2 / Stop -> Flat)
+if activeSide == 1 and barstate.isconfirmed
+    if not t1Hit and high >= t1Price
+        t1Hit     := true
+        stopPrice := entryPrice
+        alertPayload := '{"secret":"' + deskSecret + '","packet_type":"TRADE_UPDATE","event":"TARGET_1_HIT","symbol":"' + syminfo.ticker + '","timeframe":"' + timeframe.period + '","timestamp":"' + str.tostring(time) + '","direction":"LONG","price":' + str.tostring(t1Price, "#.####") + ',"new_stop":' + str.tostring(stopPrice, "#.####") + '}'
+        alert(alertPayload, alert.freq_once_per_bar_close)
+    else if high >= t2Price
+        alertPayload := '{"secret":"' + deskSecret + '","packet_type":"TRADE_UPDATE","event":"TARGET_2_HIT","symbol":"' + syminfo.ticker + '","timeframe":"' + timeframe.period + '","timestamp":"' + str.tostring(time) + '","direction":"LONG","price":' + str.tostring(t2Price, "#.####") + '}'
+        alert(alertPayload, alert.freq_once_per_bar_close)
+        activeSide := 0
+    else if low <= stopPrice
+        alertPayload := '{"secret":"' + deskSecret + '","packet_type":"TRADE_UPDATE","event":"STOP_HIT","symbol":"' + syminfo.ticker + '","timeframe":"' + timeframe.period + '","timestamp":"' + str.tostring(time) + '","direction":"LONG","price":' + str.tostring(stopPrice, "#.####") + '}'
+        alert(alertPayload, alert.freq_once_per_bar_close)
+        activeSide := 0
+
+if activeSide == -1 and barstate.isconfirmed
+    if not t1Hit and low <= t1Price
+        t1Hit     := true
+        stopPrice := entryPrice
+        alertPayload := '{"secret":"' + deskSecret + '","packet_type":"TRADE_UPDATE","event":"TARGET_1_HIT","symbol":"' + syminfo.ticker + '","timeframe":"' + timeframe.period + '","timestamp":"' + str.tostring(time) + '","direction":"SHORT","price":' + str.tostring(t1Price, "#.####") + ',"new_stop":' + str.tostring(stopPrice, "#.####") + '}'
+        alert(alertPayload, alert.freq_once_per_bar_close)
+    else if low <= t2Price
+        alertPayload := '{"secret":"' + deskSecret + '","packet_type":"TRADE_UPDATE","event":"TARGET_2_HIT","symbol":"' + syminfo.ticker + '","timeframe":"' + timeframe.period + '","timestamp":"' + str.tostring(time) + '","direction":"SHORT","price":' + str.tostring(t2Price, "#.####") + '}'
+        alert(alertPayload, alert.freq_once_per_bar_close)
+        activeSide := 0
+    else if high >= stopPrice
+        alertPayload := '{"secret":"' + deskSecret + '","packet_type":"TRADE_UPDATE","event":"STOP_HIT","symbol":"' + syminfo.ticker + '","timeframe":"' + timeframe.period + '","timestamp":"' + str.tostring(time) + '","direction":"SHORT","price":' + str.tostring(stopPrice, "#.####") + '}'
+        alert(alertPayload, alert.freq_once_per_bar_close)
+        activeSide := 0
+
+// ============================================================================
+// Plotting: EMA Ribbon, PDH/PDL, BOS Markers & Active Levels
+// ============================================================================
+pFast = plot(emaFast, "EMA 20", color=color.new(#38bdf8, 15), linewidth=1)
+pMid  = plot(emaMid,  "EMA 50", color=color.new(#f59e0b, 15), linewidth=1)
+pSlow = plot(emaSlow, "EMA 200", color=color.new(#a855f7, 25), linewidth=2)
+fill(pFast, pMid, color=emaFast >= emaMid ? color.new(#22c55e, 90) : color.new(#ef4444, 90))
+
+plot(showPdhPdl ? pdh : na, "PDH", color=color.new(#94a3b8, 55), style=plot.style_circles, linewidth=1)
+plot(showPdhPdl ? pdl : na, "PDL", color=color.new(#94a3b8, 55), style=plot.style_circles, linewidth=1)
+
+plotshape(longSignal,  title="LONG Setup",  style=shape.labelup,   location=location.belowbar, color=color.new(#16a34a, 0), textcolor=color.white, text="LONG", size=size.small)
+plotshape(shortSignal, title="SHORT Setup", style=shape.labeldown, location=location.abovebar, color=color.new(#dc2626, 0), textcolor=color.white, text="SHORT", size=size.small)
+
+plot(showZones and activeSide != 0 ? entryPrice : na, "Entry", color=color.new(#cbd5e1, 10), style=plot.style_linebr, linewidth=1)
+plot(showZones and activeSide != 0 ? stopPrice  : na, "Stop",  color=t1Hit ? color.new(#f59e0b, 0) : color.new(#ef4444, 0), style=plot.style_linebr, linewidth=2)
+plot(showZones and activeSide != 0 ? t1Price    : na, "T1",    color=color.new(#22c55e, 10), style=plot.style_linebr, linewidth=1)
+plot(showZones and activeSide != 0 ? t2Price    : na, "T2",    color=color.new(#10b981, 0),  style=plot.style_linebr, linewidth=2)
+
+// ============================================================================
+// Claude Opus 5.6 On-Chart HUD Table
+// ============================================================================
+var table hud = table.new(position.top_right, 2, 11, bgcolor=color.new(#0f172a, 12), border_color=color.new(#334155, 20), border_width=1)
+
+openR = activeSide == 1 and not na(initRisk) and initRisk > 0 ? (close - entryPrice) / initRisk : activeSide == -1 and not na(initRisk) and initRisk > 0 ? (entryPrice - close) / initRisk : 0.0
+
+if showHud and barstate.islast
+    dirText  = activeSide == 1 ? "LONG  " + str.tostring(activeScore) : activeSide == -1 ? "SHORT  " + str.tostring(activeScore) : "SCANNING"
+    dirColor = activeSide == 1 ? color.new(#16a34a, 0) : activeSide == -1 ? color.new(#dc2626, 0) : color.new(#334155, 0)
+    statusTx = activeSide == 0 ? "Waiting for >= " + str.tostring(minScore) + " confluence" : t1Hit ? "Setup active · Target 1 hit (BE)" : "Setup active · Monitoring"
+    regimeTx = emaFast > emaMid and htfBull ? "Trend up" : emaFast < emaMid and htfBear ? "Trend down" : "Range / Transition"
+
+    table.cell(hud, 0, 0, "CLAUDE OPUS 5.6", text_color=color.new(#fb923c, 0), text_size=size.small, text_halign=text.align_left, bgcolor=color.new(#020617, 0))
+    table.cell(hud, 1, 0, syminfo.ticker + " · " + timeframe.period, text_color=color.new(#cbd5e1, 0), text_size=size.small, text_halign=text.align_right, bgcolor=color.new(#020617, 0))
+
+    table.cell(hud, 0, 1, dirText, text_color=color.white, text_size=size.normal, text_halign=text.align_center, bgcolor=dirColor)
+    table.cell(hud, 1, 1, statusTx, text_color=color.new(#f8fafc, 0), text_size=size.tiny, text_halign=text.align_right, bgcolor=color.new(#1e293b, 0))
+
+    table.cell(hud, 0, 2, "Regime", text_color=color.new(#94a3b8, 0), text_size=size.tiny, text_halign=text.align_left)
+    table.cell(hud, 1, 2, regimeTx, text_color=emaFast >= emaMid ? color.new(#4ade80, 0) : color.new(#f87171, 0), text_size=size.tiny, text_halign=text.align_right)
+
+    table.cell(hud, 0, 3, "Long / Short", text_color=color.new(#94a3b8, 0), text_size=size.tiny, text_halign=text.align_left)
+    table.cell(hud, 1, 3, str.tostring(longScore) + " / " + str.tostring(shortScore), text_color=color.white, text_size=size.tiny, text_halign=text.align_right)
+
+    table.cell(hud, 0, 4, "Confluence", text_color=color.new(#94a3b8, 0), text_size=size.tiny, text_halign=text.align_left)
+    table.cell(hud, 1, 4, str.tostring(math.max(bullAligned, bearAligned)) + " of 5 aligned", text_color=color.new(#4ade80, 0), text_size=size.tiny, text_halign=text.align_right)
+
+    table.cell(hud, 0, 5, "Entry", text_color=color.new(#94a3b8, 0), text_size=size.tiny, text_halign=text.align_left)
+    table.cell(hud, 1, 5, activeSide != 0 ? str.tostring(entryPrice, format.mintick) : "—", text_color=color.white, text_size=size.tiny, text_halign=text.align_right)
+
+    table.cell(hud, 0, 6, "Stop", text_color=color.new(#94a3b8, 0), text_size=size.tiny, text_halign=text.align_left)
+    table.cell(hud, 1, 6, activeSide != 0 ? str.tostring(stopPrice, format.mintick) + (t1Hit ? " (BE)" : "") : "—", text_color=t1Hit ? color.new(#fbbf24, 0) : color.new(#f87171, 0), text_size=size.tiny, text_halign=text.align_right)
+
+    table.cell(hud, 0, 7, "Targets", text_color=color.new(#94a3b8, 0), text_size=size.tiny, text_halign=text.align_left)
+    table.cell(hud, 1, 7, activeSide != 0 ? str.tostring(t1Price, format.mintick) + " / " + str.tostring(t2Price, format.mintick) : "—", text_color=color.new(#4ade80, 0), text_size=size.tiny, text_halign=text.align_right)
+
+    table.cell(hud, 0, 8, "Open P&L", text_color=color.new(#94a3b8, 0), text_size=size.tiny, text_halign=text.align_left)
+    table.cell(hud, 1, 8, activeSide != 0 ? (openR >= 0 ? "+" : "") + str.tostring(openR, "#.##") + "R" : "0.00R", text_color=openR >= 0 ? color.new(#4ade80, 0) : color.new(#f87171, 0), text_size=size.tiny, text_halign=text.align_right)
+
+    table.cell(hud, 0, 9, "Context", text_color=color.new(#94a3b8, 0), text_size=size.tiny, text_halign=text.align_left)
+    table.cell(hud, 1, 9, "HTF " + (htfBull ? "up" : "down") + " · RSI " + str.tostring(math.round(rsiVal)) + " · ADX " + str.tostring(math.round(adxVal)), text_color=color.new(#cbd5e1, 0), text_size=size.tiny, text_halign=text.align_right)
+
+    table.cell(hud, 0, 10, "Structure", text_color=color.new(#94a3b8, 0), text_size=size.tiny, text_halign=text.align_left)
+    table.cell(hud, 1, 10, structureBias == 1 ? "Bullish · " + candleLabel : structureBias == -1 ? "Bearish · " + candleLabel : candleLabel, text_color=structureBias == 1 ? color.new(#4ade80, 0) : color.new(#f87171, 0), text_size=size.tiny, text_halign=text.align_right)

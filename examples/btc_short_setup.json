@@ -1,0 +1,22 @@
+{
+  "packet_type": "SHORT_SETUP",
+  "symbol": "BTCUSDT.P",
+  "timeframe": "4h",
+  "timestamp": "2026-12-24T20:00:00Z",
+  "direction": "SHORT",
+  "score": 84,
+  "confluence_aligned": 5,
+  "confluence_total": 5,
+  "regime": "Trend down",
+  "htf_bias": "down",
+  "entry": 94200,
+  "stop": 95000,
+  "target_1": 92600,
+  "target_2": 91800,
+  "rsi": 31.2,
+  "adx": 36.5,
+  "atr": 640,
+  "volume_ratio": 1.9,
+  "candle": "Bearish marubozu",
+  "structure": "Bearish BOS"
+}

@@ -1,0 +1,11 @@
+{
+  "packet_type": "TRADE_UPDATE",
+  "event": "TARGET_1_HIT",
+  "symbol": "ETHUSDT.P",
+  "timeframe": "4h",
+  "timestamp": "2026-12-25T04:00:00Z",
+  "direction": "LONG",
+  "price": 3540,
+  "new_stop": 3420,
+  "note": "Target 1 hit; promote stop to breakeven"
+}

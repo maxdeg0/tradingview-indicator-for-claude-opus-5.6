@@ -1,0 +1,22 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+env/
+.pytest_cache/
+*.egg-info/
+dist/
+build/
+
+# Runtime & state
+desk_state.json
+packets.log
+*.log
+.env
+
+# OS / IDE
+.DS_Store
+.vscode/
+.idea/

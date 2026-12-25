@@ -1,0 +1,22 @@
+{
+  "packet_type": "LONG_SETUP",
+  "symbol": "ETHUSDT.P",
+  "timeframe": "4h",
+  "timestamp": "2026-12-24T16:00:00Z",
+  "direction": "LONG",
+  "score": 87,
+  "confluence_aligned": 5,
+  "confluence_total": 5,
+  "regime": "Trend up",
+  "htf_bias": "up",
+  "entry": 3420,
+  "stop": 3360,
+  "target_1": 3540,
+  "target_2": 3600,
+  "rsi": 62.4,
+  "adx": 34.8,
+  "atr": 48.5,
+  "volume_ratio": 2.1,
+  "candle": "Bullish marubozu",
+  "structure": "Bullish BOS"
+}
